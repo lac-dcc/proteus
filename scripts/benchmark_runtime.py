@@ -76,7 +76,7 @@ def mlir_runner_opt_flag() -> str:
 def llvm_tool(name: str) -> str:
     prefix = os.environ.get("LLVM_PREFIX")
     if not prefix:
-        for formula in ("llvm@22", "llvm"):
+        for formula in ("llvm@23", "llvm"):
             try:
                 prefix = subprocess.run(
                     ["brew", "--prefix", formula], capture_output=True, text=True, check=True
@@ -85,7 +85,7 @@ def llvm_tool(name: str) -> str:
             except Exception:
                 continue
     if not prefix:
-        sys.exit("Could not locate LLVM/MLIR. Set LLVM_PREFIX to your llvm@22 install.")
+        sys.exit("Could not locate LLVM/MLIR. Set LLVM_PREFIX to your llvm@23 install.")
     for sub, ext in (("bin", ""), ("lib", ".dylib"), ("lib", ".so")):
         path = os.path.join(prefix, sub, name + ext)
         if os.path.exists(path):
