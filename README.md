@@ -6,7 +6,7 @@
   <a href="https://github.com/lac-dcc/proteus/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/lac-dcc/proteus/actions/workflows/ci.yml/badge.svg"/></a>
   <img alt="License" src="https://img.shields.io/badge/license-GPLv3-blue.svg"/>
   <img alt="C++" src="https://img.shields.io/badge/c%2B%2B-17-blue.svg"/>
-  <img alt="LLVM/MLIR" src="https://img.shields.io/badge/LLVM%2FMLIR-22-orange.svg"/>
+  <img alt="LLVM/MLIR" src="https://img.shields.io/badge/LLVM%2FMLIR-23-orange.svg"/>
 </p>
 
 Proteus is an MLIR-based implementation of **[Sparsity Propagation Analysis](https://homepages.dcc.ufmg.br/~fernando/publications/papers/CGO26_Kaio.pdf) (SPA)**. It provides a static analysis framework to conservatively infer sparsity in tensor slices by propagating information across computational graphs. Unlike traditional element-wise analyses, Proteus operates on dimension-indexed bitmaps, making it asymptotically faster than graph execution.
@@ -27,10 +27,11 @@ The primary goal of Proteus is to identify **tensor slices** (subsets of element
 
 To build Proteus, you need the following dependencies:
 
-* **LLVM/MLIR:** The project is built against LLVM/MLIR 22.
+* **LLVM/MLIR:** The project is built against LLVM/MLIR 23.
 * **CMake:** Version 3.20 or higher.
 * **C++ Compiler:** Supporting C++17 or higher (e.g., GCC 9+, Clang 10+).
 * **Ninja/Make:** Build system generators.
+* **GoogleTest:** Required by the CMake build for the unit tests.
 * **git-lfs:** Fetches the ONNX models from the `external/bennu` submodule.
 * **Docker:** Runs the model conversion and experiment pipelines in containers.
 
@@ -40,8 +41,8 @@ The project is built out-of-tree with CMake, and the root `Makefile` wraps the c
 
 ```bash
 # Configure + compile (creates build/)
-# Point to your LLVM/MLIR installation if it's not in the system path
-export LLVM_INSTALL_DIR=/path/to/llvm-22
+# Set the LLVM/MLIR installation prefix for CMake if needed
+export CMAKE_PREFIX_PATH=/path/to/llvm-23
 make build
 ```
 
