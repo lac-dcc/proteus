@@ -3,6 +3,9 @@ add_mlir_library(AddProbeCalls
 
   PARTIAL_SOURCES_INTENDED
 
+  DEPENDS
+  ProteusPassIncGen
+
   LINK_LIBS PUBLIC
   MLIRIR
   MLIRPass

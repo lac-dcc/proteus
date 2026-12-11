@@ -24,6 +24,7 @@ include_directories(${PROJECT_SOURCE_DIR}/external/mlir-probe/include)
 include_directories(${PROJECT_BINARY_DIR}/external/mlir-probe/include)
 
 add_subdirectory(external/mlir-probe EXCLUDE_FROM_ALL)
+add_subdirectory(include/Proteus)
 add_subdirectory(lib)
 add_subdirectory(tools)
 enable_testing()

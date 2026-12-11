@@ -1,5 +1,5 @@
 #include "Analysis/SparsityPropagationAnalysis.h"
-#include "Transforms/AddProbeCalls.h"
+#include "Proteus/Passes.h"
 #include "Transforms/SparsityRewrite.h"
 
 #include "Dialect/Probe/IR/Probe.h"
@@ -16,7 +16,7 @@ int main(int argc, char **argv) {
     mlir::registerAllDialects(registry);
 
     mlir::PassRegistration<proteus::SparsityPropagationAnalysis>();
-    mlir::PassRegistration<proteus::AddProbeCallsPass>();
+    proteus::registerProteusPasses();
     mlir::PassRegistration<proteus::SparsityRewritePass>();
     mlir::probe::registerProbePasses();
 

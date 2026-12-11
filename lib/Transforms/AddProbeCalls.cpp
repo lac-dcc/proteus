@@ -1,17 +1,24 @@
-#include "Transforms/AddProbeCalls.h"
+#include "Proteus/Passes.h"
 
 #include "Dialect/Probe/IR/Probe.h"
 
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinTypes.h"
 #include "llvm/ADT/SmallVector.h"
 
 namespace proteus {
 
-void AddProbeCallsPass::getDependentDialects(
-    mlir::DialectRegistry &registry) const {
-  registry.insert<mlir::probe::ProbeDialect>();
-}
+#define GEN_PASS_DEF_ADDPROBECALLSPASS
+#include "Proteus/Passes.h.inc"
+
+namespace {
+
+class AddProbeCallsPass
+    : public impl::AddProbeCallsPassBase<AddProbeCallsPass> {
+public:
+  void runOnOperation() override;
+};
 
 void AddProbeCallsPass::runOnOperation() {
   mlir::func::FuncOp funcOp = getOperation();
@@ -52,4 +59,5 @@ void AddProbeCallsPass::runOnOperation() {
   }
 }
 
+} // namespace
 } // namespace proteus
