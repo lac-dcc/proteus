@@ -1,4 +1,4 @@
-#include "Transforms/SparsityRewrite.h"
+#include "Proteus/Passes.h"
 
 #include "Transforms/Conv2dNchwFchwRewrite.h"
 #include "Transforms/DepthConv2dRewrite.h"
@@ -6,12 +6,37 @@
 #include "Transforms/PoolMaxNchwRewrite.h"
 #include "Transforms/PoolSumNchwRewrite.h"
 
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/PatternMatch.h"
 #include "mlir/Support/Timing.h"
 #include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "llvm/Support/raw_ostream.h"
 
 namespace proteus {
+
+#define GEN_PASS_DEF_SPARSITYREWRITEPASS
+#include "Proteus/Passes.h.inc"
+
+namespace {
+
+class SparsityRewritePass
+    : public impl::SparsityRewritePassBase<SparsityRewritePass> {
+public:
+  using SparsityRewritePassBase::SparsityRewritePassBase;
+
+  SparsityRewritePass() = default;
+  SparsityRewritePass(const SparsityRewritePass &other)
+      : SparsityRewritePassBase(other) {}
+
+  void runOnOperation() override;
+
+private:
+  unsigned numMatmulRewrites = 0;
+  unsigned numConv2dRewrites = 0;
+  unsigned numDepthConv2dRewrites = 0;
+  unsigned numPoolSumRewrites = 0;
+  unsigned numPoolMaxRewrites = 0;
+};
 
 void SparsityRewritePass::runOnOperation() {
   mlir::RewritePatternSet patterns(&getContext());
@@ -57,4 +82,5 @@ void SparsityRewritePass::runOnOperation() {
   }
 }
 
+} // namespace
 } // namespace proteus
