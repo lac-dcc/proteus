@@ -1,5 +1,8 @@
 add_llvm_executable(proteus-opt
   proteus-opt.cpp
+
+  DEPENDS
+  ProteusPassIncGen
 )
 
 set_target_properties(proteus-opt PROPERTIES

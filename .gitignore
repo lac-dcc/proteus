@@ -49,6 +49,7 @@ docs/
 # Note Files
 *.md
 *.txt
+!CMakeLists.txt
 *.tsv
 *.csv
 *.png
