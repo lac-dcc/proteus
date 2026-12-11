@@ -17,7 +17,8 @@ namespace proteus {
 namespace {
 
 class SparsityPropagationAnalysis
-    : public impl::SparsityPropagationAnalysisBase<SparsityPropagationAnalysis> {
+    : public impl::SparsityPropagationAnalysisBase<
+          SparsityPropagationAnalysis> {
 public:
   using SparsityPropagationAnalysisBase::SparsityPropagationAnalysisBase;
 
