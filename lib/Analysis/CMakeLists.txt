@@ -8,6 +8,9 @@ add_mlir_library(SparsityPropagationAnalysis
   LateralPass.cpp
   BackwardPass.cpp
 
+  DEPENDS
+  ProteusPassIncGen
+
   LINK_LIBS PUBLIC
   MLIRIR
   MLIRPass

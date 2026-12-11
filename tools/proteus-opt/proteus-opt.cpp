@@ -1,4 +1,3 @@
-#include "Analysis/SparsityPropagationAnalysis.h"
 #include "Proteus/Passes.h"
 
 #include "Dialect/Probe/IR/Probe.h"
@@ -14,7 +13,6 @@ int main(int argc, char **argv) {
     registry.insert<mlir::probe::ProbeDialect>();
     mlir::registerAllDialects(registry);
 
-    mlir::PassRegistration<proteus::SparsityPropagationAnalysis>();
     proteus::registerProteusPasses();
     mlir::probe::registerProbePasses();
 
