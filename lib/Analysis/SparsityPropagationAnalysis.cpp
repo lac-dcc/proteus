@@ -1,18 +1,31 @@
-#include "Analysis/SparsityPropagationAnalysis.h"
-
+#include "Analysis/SparsityEngine.h"
 #include "Analysis/SparsityLattice.h"
 #include "Analysis/Utilities.h"
+#include "Proteus/Passes.h"
 
 #include "mlir/AsmParser/AsmParser.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/AsmState.h"
 #include "mlir/IR/Value.h"
-#include "mlir/Pass/Pass.h"
 #include "mlir/Support/Timing.h"
 
 namespace proteus {
 
-std::optional<PassStage>
-SparsityPropagationAnalysis::getPassStage(llvm::StringRef name) {
+#define GEN_PASS_DEF_SPARSITYPROPAGATIONANALYSIS
+#include "Proteus/Passes.h.inc"
+
+namespace {
+
+class SparsityPropagationAnalysis
+    : public impl::SparsityPropagationAnalysisBase<
+          SparsityPropagationAnalysis> {
+public:
+  using SparsityPropagationAnalysisBase::SparsityPropagationAnalysisBase;
+
+  void runOnOperation() override;
+};
+
+std::optional<PassStage> getPassStage(llvm::StringRef name) {
   if (name == "seed") {
     return PassStage::Seed;
   }
@@ -105,4 +118,5 @@ void SparsityPropagationAnalysis::runOnOperation() {
   }
 }
 
+} // namespace
 } // namespace proteus
