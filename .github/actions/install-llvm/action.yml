@@ -1,0 +1,27 @@
+name: Install LLVM packages
+description: Install selected packages from the LLVM 23 repository on Ubuntu 24.04
+inputs:
+  packages:
+    description: Space-separated apt package names
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        APT_PACKAGES: ${{ inputs.packages }}
+      run: |
+        read -r -a packages <<< "$APT_PACKAGES"
+
+        key_file=$(mktemp)
+        trap 'rm -f "$key_file"' EXIT
+        curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$key_file"
+        sudo install -D -m 0644 "$key_file" /etc/apt/keyrings/llvm.asc
+
+        echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' \
+          | sudo tee /etc/apt/sources.list.d/llvm.list >/dev/null
+
+        # These jobs install packages from Ubuntu and LLVM only.
+        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+        sudo apt-get update -qq
+        sudo apt-get install -y -- "${packages[@]}"
