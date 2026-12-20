@@ -43,16 +43,9 @@ struct BackwardPass {
   static llvm::SmallVector<mlir::Value> getWorklist(mlir::Block *block);
 
 private:
-  /**
-   * @brief Infers backward sparsity for a linalg.matmul operation.
-   *
-   * @param op The matmul op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<proteus::SparsityLattice>
-  visitOp(mlir::linalg::MatmulOp &op, SparsityEngine &analysis);
+  /// Infers backward sparsity for a contraction using its indexing maps.
+  static std::optional<SparsityLattice>
+  visitOp(mlir::linalg::ContractionOpInterface &op, SparsityEngine &analysis);
 
   /**
    * @brief Infers backward sparsity for a linalg.add operation.
@@ -66,28 +59,6 @@ private:
   visitOp(mlir::linalg::AddOp &op, SparsityEngine &analysis);
 
   /**
-   * @brief Infers backward sparsity for a linalg.matvec operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<proteus::SparsityLattice>
-  visitOp(mlir::linalg::MatvecOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers backward sparsity for a linalg.vecmat operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<proteus::SparsityLattice>
-  visitOp(mlir::linalg::VecmatOp &op, SparsityEngine &analysis);
-
-  /**
    * @brief Infers backward sparsity for a linalg.transpose operation.
    *
    * @param op The op to analyse.
@@ -97,17 +68,6 @@ private:
    */
   static std::optional<proteus::SparsityLattice>
   visitOp(mlir::linalg::TransposeOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers backward sparsity for a linalg.batch_matmul operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<proteus::SparsityLattice>
-  visitOp(mlir::linalg::BatchMatmulOp &op, SparsityEngine &analysis);
 
   /**
    * @brief Infers backward sparsity for a linalg.broadcast operation.

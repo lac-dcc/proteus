@@ -41,33 +41,6 @@ private:
   static void visitOp(mlir::linalg::AddOp &op, SparsityEngine &analysis);
 
   /**
-   * @brief Infers forward sparsity for a linalg.matmul operation.
-   *
-   * @param op The matmul op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return success() if inference succeeded, failure() otherwise.
-   */
-  static void visitOp(mlir::linalg::MatmulOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers forward sparsity for a linalg.matvec operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return success() if inference succeeded, failure() otherwise.
-   */
-  static void visitOp(mlir::linalg::MatvecOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers forward sparsity for a linalg.vecmat operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return success() if inference succeeded, failure() otherwise.
-   */
-  static void visitOp(mlir::linalg::VecmatOp &op, SparsityEngine &analysis);
-
-  /**
    * @brief Infers forward sparsity for a linalg.transpose operation.
    *
    * @param op The op to analyse.
@@ -75,16 +48,6 @@ private:
    * @return success() if inference succeeded, failure() otherwise.
    */
   static void visitOp(mlir::linalg::TransposeOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers forward sparsity for a linalg.batch_matmul operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return success() if inference succeeded, failure() otherwise.
-   */
-  static void visitOp(mlir::linalg::BatchMatmulOp &op,
-                      SparsityEngine &analysis);
 
   /**
    * @brief Infers forward sparsity for a linalg.fill operation.
@@ -121,6 +84,17 @@ private:
    * @return success() if inference succeeded, failure() otherwise.
    */
   static void visitOp(mlir::tensor::ConcatOp &op, SparsityEngine &analysis);
+
+  /**
+   * @brief Infers forward sparsity for an operation that implements the
+   * `ContractionOpInterface`.
+   *
+   * @param op The op to analyse.
+   * @param analysis The SPA analysis object.
+   * @return success() if inference succeeded, failure() otherwise.
+   */
+  static void visitOp(mlir::linalg::ContractionOpInterface &op,
+                      SparsityEngine &analysis);
 
   /**
    * @brief Infers forward sparsity for an operation that implements the

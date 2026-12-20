@@ -46,56 +46,8 @@ struct LateralPass {
   static llvm::SmallVector<mlir::Value> getWorklist(mlir::Block *block);
 
 private:
-  /**
-   * @brief Infers lateral sparsity for a linalg.matmul operation.
-   *
-   * Proposes a new candidate lattice for whichever of lhs/rhs `value` is.
-   *
-   * @param op The matmul op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<SparsityLattice> visitOp(mlir::linalg::MatmulOp &op,
-                                                SparsityEngine &analysis);
-
-  /**
-   * @brief Infers lateral sparsity for a linalg.batch_matmul operation.
-   *
-   * Proposes a new candidate lattice for whichever of lhs/rhs `value` is.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<SparsityLattice> visitOp(mlir::linalg::BatchMatmulOp &op,
-                                                SparsityEngine &analysis);
-
-  /**
-   * @brief Infers lateral sparsity for a linalg.matvec operation.
-   *
-   * Proposes a new candidate lattice for whichever of lhs/rhs `value` is.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<SparsityLattice> visitOp(mlir::linalg::MatvecOp &op,
-                                                SparsityEngine &analysis);
-
-  /**
-   * @brief Infers lateral sparsity for a linalg.vecmat operation.
-   *
-   * Proposes a new candidate lattice for whichever of lhs/rhs `value` is.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<SparsityLattice> visitOp(mlir::linalg::VecmatOp &op,
-                                                SparsityEngine &analysis);
+  /// Infers lateral sparsity for a contraction using its indexing maps.
+  static std::optional<SparsityLattice>
+  visitOp(mlir::linalg::ContractionOpInterface &op, SparsityEngine &analysis);
 };
 } // namespace proteus
