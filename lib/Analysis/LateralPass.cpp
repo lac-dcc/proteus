@@ -14,6 +14,8 @@ void proteus::LateralPass::run(mlir::Block *block, SparsityEngine &analysis) {
     analysis.setCandidateValue(worklist.pop_back_val());
 
     auto *current = analysis.getState(analysis.getCandidateValue());
+    if (!current)
+      continue;
 
     std::optional<SparsityLattice> joined;
     for (mlir::Operation *user : analysis.getCandidateValue().getUsers()) {
@@ -48,8 +50,7 @@ proteus::LateralPass::visit(mlir::Operation &op, SparsityEngine &analysis) {
   // Based on the mlir operation we dispatch the appropriate transfer function
   return mlir::TypeSwitch<mlir::Operation *, std::optional<SparsityLattice>>(
              &op)
-      .Case<mlir::linalg::MatmulOp, mlir::linalg::BatchMatmulOp,
-            mlir::linalg::MatvecOp, mlir::linalg::VecmatOp>(
+      .Case<mlir::linalg::ContractionOpInterface>(
           [&](auto typedOp) { return visitOp(typedOp, analysis); })
       .Default(
           [&](mlir::Operation *defaultOp) -> std::optional<SparsityLattice> {
@@ -61,96 +62,31 @@ proteus::LateralPass::visit(mlir::Operation &op, SparsityEngine &analysis) {
 }
 
 std::optional<proteus::SparsityLattice>
-proteus::LateralPass::visitOp(mlir::linalg::MatmulOp &op,
+proteus::LateralPass::visitOp(mlir::linalg::ContractionOpInterface &op,
                               SparsityEngine &analysis) {
-  if (op.getOperand(0) == op.getOperand(1)) {
+  auto value = analysis.getCandidateValue();
+  if (op.lhs() == op.rhs() || (value != op.lhs() && value != op.rhs()))
     return std::nullopt;
-  }
 
-  auto *lhs = analysis.getState(op.getOperand(0));
-  auto *rhs = analysis.getState(op.getOperand(1));
+  auto candidate = *analysis.getState(value);
+  auto linalgOp = mlir::cast<mlir::linalg::LinalgOp>(op.getOperation());
+  auto maps = linalgOp.getIndexingMapsArray();
 
-  if (analysis.getCandidateValue() == op.getOperand(0)) {
-    SparsityLattice candidate = *lhs;
-    candidate[1] &= (*rhs)[0];
+  unsigned operand = value == op.lhs() ? 0 : 1;
+  const auto *other = analysis.getState(op->getOperand(1 - operand));
+  if (!other)
     return candidate;
+
+  // Only shared reduction loops couple the two input slices.
+  for (unsigned dim = 0; dim < candidate.rank(); ++dim) {
+    auto expr = maps[operand].getResult(dim);
+    if (maps[2].getResultPosition(expr))
+      continue;
+    if (auto otherDim = maps[1 - operand].getResultPosition(expr))
+      candidate[dim] &= (*other)[*otherDim];
   }
 
-  if (analysis.getCandidateValue() == op.getOperand(1)) {
-    SparsityLattice candidate = *rhs;
-    candidate[0] &= (*lhs)[1];
-    return candidate;
-  }
-
-  return std::nullopt;
-}
-
-std::optional<proteus::SparsityLattice>
-proteus::LateralPass::visitOp(mlir::linalg::BatchMatmulOp &op,
-                              SparsityEngine &analysis) {
-  if (op.getOperand(0) == op.getOperand(1)) {
-    return std::nullopt;
-  }
-
-  auto *lhs = analysis.getState(op.getOperand(0));
-  auto *rhs = analysis.getState(op.getOperand(1));
-
-  if (analysis.getCandidateValue() == op.getOperand(0)) {
-    SparsityLattice candidate = *lhs;
-    candidate[2] &= (*rhs)[1];
-    return candidate;
-  }
-
-  if (analysis.getCandidateValue() == op.getOperand(1)) {
-    SparsityLattice candidate = *rhs;
-    candidate[1] &= (*lhs)[2];
-    return candidate;
-  }
-
-  return std::nullopt;
-}
-
-std::optional<proteus::SparsityLattice>
-proteus::LateralPass::visitOp(mlir::linalg::MatvecOp &op,
-                              SparsityEngine &analysis) {
-
-  auto *lhs = analysis.getState(op.getOperand(0));
-  auto *rhs = analysis.getState(op.getOperand(1));
-
-  if (analysis.getCandidateValue() == op.getOperand(0)) {
-    SparsityLattice candidate = *lhs;
-    candidate[1] &= (*rhs)[0];
-    return candidate;
-  }
-
-  if (analysis.getCandidateValue() == op.getOperand(1)) {
-    SparsityLattice candidate = *rhs;
-    candidate[0] &= (*lhs)[1];
-    return candidate;
-  }
-
-  return std::nullopt;
-}
-
-std::optional<proteus::SparsityLattice>
-proteus::LateralPass::visitOp(mlir::linalg::VecmatOp &op,
-                              SparsityEngine &analysis) {
-  auto *lhs = analysis.getState(op.getOperand(0));
-  auto *rhs = analysis.getState(op.getOperand(1));
-
-  if (analysis.getCandidateValue() == op.getOperand(0)) {
-    SparsityLattice candidate = *lhs;
-    candidate[0] &= (*rhs)[0];
-    return candidate;
-  }
-
-  if (analysis.getCandidateValue() == op.getOperand(1)) {
-    SparsityLattice candidate = *rhs;
-    candidate[0] &= (*lhs)[0];
-    return candidate;
-  }
-
-  return std::nullopt;
+  return candidate;
 }
 
 llvm::SmallVector<mlir::Value>
@@ -158,13 +94,10 @@ proteus::LateralPass::getWorklist(mlir::Block *block) {
   llvm::SmallVector<mlir::Value> worklist;
 
   for (auto &op : block->getOperations()) {
-    if (mlir::isa<mlir::linalg::MatmulOp>(op) ||
-        mlir::isa<mlir::linalg::BatchMatmulOp>(op) ||
-        mlir::isa<mlir::linalg::MatvecOp>(op) ||
-        mlir::isa<mlir::linalg::VecmatOp>(op)) {
-      for (auto operand : op.getOperands()) {
-        worklist.push_back(operand);
-      }
+    if (auto contraction =
+            mlir::dyn_cast<mlir::linalg::ContractionOpInterface>(&op)) {
+      worklist.push_back(contraction.lhs());
+      worklist.push_back(contraction.rhs());
     }
   }
 

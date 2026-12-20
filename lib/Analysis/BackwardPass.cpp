@@ -16,6 +16,8 @@ void proteus::BackwardPass::run(mlir::Block *block, SparsityEngine &analysis) {
     analysis.setCandidateValue(worklist.pop_back_val());
 
     auto *current = analysis.getState(analysis.getCandidateValue());
+    if (!current)
+      continue;
 
     std::optional<SparsityLattice> joined;
     for (mlir::Operation *user : analysis.getCandidateValue().getUsers()) {
@@ -57,9 +59,8 @@ proteus::BackwardPass::visit(mlir::Operation &op, SparsityEngine &analysis) {
   // Based on the mlir operation we dispatch the appropriate transfer function
   return mlir::TypeSwitch<mlir::Operation *,
                           std::optional<proteus::SparsityLattice>>(&op)
-      .Case<mlir::linalg::MatmulOp, mlir::linalg::AddOp, mlir::linalg::MatvecOp,
-            mlir::linalg::VecmatOp, mlir::linalg::TransposeOp,
-            mlir::linalg::BatchMatmulOp, mlir::linalg::BroadcastOp,
+      .Case<mlir::linalg::ContractionOpInterface, mlir::linalg::AddOp,
+            mlir::linalg::TransposeOp, mlir::linalg::BroadcastOp,
             mlir::linalg::ConvolutionOpInterface, mlir::tensor::PadOp,
             mlir::tensor::ConcatOp, mlir::tensor::ExpandShapeOp,
             mlir::tensor::ExtractSliceOp, mlir::tensor::CollapseShapeOp>(
@@ -80,17 +81,29 @@ proteus::BackwardPass::visit(mlir::Operation &op, SparsityEngine &analysis) {
 }
 
 std::optional<proteus::SparsityLattice>
-proteus::BackwardPass::visitOp(mlir::linalg::MatmulOp &op,
+proteus::BackwardPass::visitOp(mlir::linalg::ContractionOpInterface &op,
                                SparsityEngine &analysis) {
-
-  auto *res = analysis.getState(op.getResult(0));
   auto candidate = *analysis.getState(analysis.getCandidateValue());
+  auto linalgOp = mlir::cast<mlir::linalg::LinalgOp>(op.getOperation());
+  auto maps = linalgOp.getIndexingMapsArray();
 
-  if (analysis.getCandidateValue() == op.getOperand(0)) {
-    candidate[0] &= (*res)[0];
-  }
-  if (analysis.getCandidateValue() == op.getOperand(1)) {
-    candidate[1] &= (*res)[1];
+  auto *res = analysis.getState(op->getResult(0));
+  if (!res)
+    return candidate;
+
+  // Only parallel dimensions unique to an input can be attributed to it.
+  // A sparse output batch may originate from either input.
+  for (unsigned operand = 0; operand < 2; ++operand) {
+    if (analysis.getCandidateValue() != op->getOperand(operand))
+      continue;
+
+    for (unsigned dim = 0; dim < candidate.rank(); ++dim) {
+      auto expr = maps[operand].getResult(dim);
+      if (auto outputDim = maps[2].getResultPosition(expr)) {
+        if (!maps[1 - operand].getResultPosition(expr))
+          candidate[dim] &= (*res)[*outputDim];
+      }
+    }
   }
 
   return candidate;
@@ -111,36 +124,6 @@ proteus::BackwardPass::visitOp(mlir::linalg::AddOp &op,
 }
 
 std::optional<proteus::SparsityLattice>
-proteus::BackwardPass::visitOp(mlir::linalg::MatvecOp &op,
-                               SparsityEngine &analysis) {
-
-  if (analysis.getCandidateValue() != op.getOperand(0)) {
-    return std::nullopt;
-  }
-
-  auto *res = analysis.getState(op.getResult(0));
-  auto candidate = *analysis.getState(analysis.getCandidateValue());
-  candidate[0] &= (*res)[0];
-
-  return candidate;
-}
-
-std::optional<proteus::SparsityLattice>
-proteus::BackwardPass::visitOp(mlir::linalg::VecmatOp &op,
-                               SparsityEngine &analysis) {
-
-  if (analysis.getCandidateValue() != op.getOperand(1)) {
-    return std::nullopt;
-  }
-
-  auto *res = analysis.getState(op.getResult(0));
-  auto candidate = *analysis.getState(analysis.getCandidateValue());
-  candidate[1] &= (*res)[0];
-
-  return candidate;
-}
-
-std::optional<proteus::SparsityLattice>
 proteus::BackwardPass::visitOp(mlir::linalg::TransposeOp &op,
                                SparsityEngine &analysis) {
 
@@ -150,22 +133,6 @@ proteus::BackwardPass::visitOp(mlir::linalg::TransposeOp &op,
   llvm::ArrayRef<int64_t> perm = op.getPermutation();
   for (std::size_t i = 0; i < candidate.rank(); i++) {
     candidate[perm[i]] &= (*res)[i];
-  }
-
-  return candidate;
-}
-
-std::optional<proteus::SparsityLattice>
-proteus::BackwardPass::visitOp(mlir::linalg::BatchMatmulOp &op,
-                               SparsityEngine &analysis) {
-  auto *res = analysis.getState(op.getResult(0));
-  auto candidate = *analysis.getState(analysis.getCandidateValue());
-
-  if (analysis.getCandidateValue() == op.getOperand(0)) {
-    candidate[1] &= (*res)[1];
-  }
-  if (analysis.getCandidateValue() == op.getOperand(1)) {
-    candidate[2] &= (*res)[2];
   }
 
   return candidate;
@@ -209,9 +176,12 @@ proteus::BackwardPass::visitOp(mlir::linalg::ConvolutionOpInterface &op,
   if (analysis.getCandidateValue() != op.image())
     return candidate;
 
-  auto axes = getConvolutionAxes(op);
   auto *res = analysis.getState(op->getResult(0));
-  if (mlir::failed(axes) || !res)
+  if (!res || !analysis.getState(op.filter()))
+    return candidate;
+
+  auto axes = getConvolutionAxes(op);
+  if (mlir::failed(axes))
     return candidate;
 
   for (const auto &axis : *axes) {

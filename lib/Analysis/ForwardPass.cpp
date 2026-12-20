@@ -58,9 +58,8 @@ void proteus::ForwardPass::visit(mlir::Operation &op,
   // Now based on the mlir operation we dispatch the appropriate transfer
   // function
   mlir::TypeSwitch<mlir::Operation *>(&op)
-      .Case<mlir::linalg::MatmulOp, mlir::linalg::AddOp, mlir::linalg::MatvecOp,
-            mlir::linalg::VecmatOp, mlir::linalg::TransposeOp,
-            mlir::linalg::BatchMatmulOp, mlir::linalg::FillOp,
+      .Case<mlir::linalg::ContractionOpInterface, mlir::linalg::AddOp,
+            mlir::linalg::TransposeOp, mlir::linalg::FillOp,
             mlir::linalg::BroadcastOp, mlir::tensor::PadOp,
             mlir::tensor::ConcatOp, mlir::tensor::ExpandShapeOp,
             mlir::tensor::ExtractSliceOp, mlir::tensor::CollapseShapeOp,
@@ -72,22 +71,6 @@ void proteus::ForwardPass::visit(mlir::Operation &op,
             mlir::linalg::TanhOp, mlir::linalg::SquareOp, mlir::linalg::SqrtOp>(
           [&](auto) -> void { visitPassthroughOp(op, analysis); })
       .Default([](auto) {});
-}
-
-void proteus::ForwardPass::visitOp(mlir::linalg::MatmulOp &op,
-                                   SparsityEngine &analysis) {
-  auto *lhs = analysis.getState(op.getOperand(0));
-  auto *rhs = analysis.getState(op.getOperand(1));
-  auto *outs = analysis.getState(op.getDpsInits()[0]);
-  auto *res = analysis.getState(op.getResult(0));
-
-  // We want to keep any sparsity already in the result, this could happen
-  // if an attribute is set on a matmul operation
-  (*res)[0] &= (*lhs)[0];
-  (*res)[1] &= (*rhs)[1];
-  // Accumulator in the op
-  (*res)[0] |= (*outs)[0];
-  (*res)[1] |= (*outs)[1];
 }
 
 void proteus::ForwardPass::visitOp(mlir::linalg::AddOp &op,
@@ -106,40 +89,6 @@ void proteus::ForwardPass::visitOp(mlir::linalg::AddOp &op,
   }
 }
 
-void proteus::ForwardPass::visitOp(mlir::linalg::MatvecOp &op,
-                                   SparsityEngine &analysis) {
-  auto *lhs = analysis.getState(op->getOperand(0));
-  auto *rhs = analysis.getState(op->getOperand(1));
-  auto *outs = analysis.getState(op.getDpsInits()[0]);
-  auto *res = analysis.getState(op->getResult(0));
-
-  if ((*rhs)[0].none()) {
-    (*res)[0].reset();
-  } else {
-    (*res)[0] &= (*lhs)[0];
-  }
-
-  // Accumulator in the op
-  (*res)[0] |= (*outs)[0];
-}
-
-void proteus::ForwardPass::visitOp(mlir::linalg::VecmatOp &op,
-                                   SparsityEngine &analysis) {
-  auto *lhs = analysis.getState(op->getOperand(0));
-  auto *rhs = analysis.getState(op->getOperand(1));
-  auto *outs = analysis.getState(op.getDpsInits()[0]);
-  auto *res = analysis.getState(op->getResult(0));
-
-  if ((*lhs)[0].none()) {
-    (*res)[0].reset();
-  } else {
-    (*res)[0] &= (*rhs)[1];
-  }
-
-  // Accumulator in the op
-  (*res)[0] |= (*outs)[0];
-}
-
 void proteus::ForwardPass::visitOp(mlir::linalg::TransposeOp &op,
                                    SparsityEngine &analysis) {
   auto *input = analysis.getState(op.getOperand(0));
@@ -149,27 +98,6 @@ void proteus::ForwardPass::visitOp(mlir::linalg::TransposeOp &op,
   for (std::size_t i = 0; i < res->rank(); i++) {
     (*res)[i] &= (*input)[perm[i]];
   }
-}
-
-void proteus::ForwardPass::visitOp(mlir::linalg::BatchMatmulOp &op,
-                                   SparsityEngine &analysis) {
-  auto *lhs = analysis.getState(op->getOperand(0));
-  auto *rhs = analysis.getState(op->getOperand(1));
-  auto *outs = analysis.getState(op.getDpsInits()[0]);
-  auto *res = analysis.getState(op->getResult(0));
-
-  // Transfer sparsity for the batch dimension
-  (*res)[0] &= (*lhs)[0];
-  (*res)[0] &= (*rhs)[0];
-  // Row slice sparsity is maintained from the lhs
-  (*res)[1] &= (*lhs)[1];
-  // Column slice sparsity in maintained from the rhs
-  (*res)[2] &= (*rhs)[2];
-
-  // Accumulator in the op
-  (*res)[0] |= (*outs)[0];
-  (*res)[1] |= (*outs)[1];
-  (*res)[2] |= (*outs)[2];
 }
 
 void proteus::ForwardPass::visitOp(mlir::linalg::FillOp &op,
@@ -353,18 +281,62 @@ void proteus::ForwardPass::visitOp(mlir::tensor::ConcatOp &op,
   }
 }
 
-void proteus::ForwardPass::visitOp(mlir::linalg::ConvolutionOpInterface &op,
+void proteus::ForwardPass::visitOp(mlir::linalg::ContractionOpInterface &op,
                                    SparsityEngine &analysis) {
-  auto axes = getConvolutionAxes(op);
-  if (mlir::failed(axes)) {
+  auto linalgOp = mlir::cast<mlir::linalg::LinalgOp>(op.getOperation());
+  auto maps = linalgOp.getIndexingMapsArray();
+
+  auto *lhs = analysis.getState(op.lhs());
+  auto *rhs = analysis.getState(op.rhs());
+  auto *init = analysis.getState(op->getOperand(2));
+  auto *res = analysis.getState(op->getResult(0));
+  if (!lhs || !rhs || !init || !res)
     return;
+
+  // A completely sparse reduction dimension makes every product zero.
+  bool zeroReduction = false;
+  for (unsigned operand = 0; operand < 2; ++operand) {
+    const auto &state = operand == 0 ? *lhs : *rhs;
+    for (unsigned dim = 0; dim < state.rank(); ++dim) {
+      if (!maps[2].getResultPosition(maps[operand].getResult(dim)) &&
+          state[dim].none()) {
+        zeroReduction = true;
+      }
+    }
   }
 
+  // The parallel loops shared with the output preserve slice sparsity.
+  for (unsigned dim = 0; dim < res->rank(); ++dim) {
+    auto expr = maps[2].getResult(dim);
+    if (zeroReduction) {
+      (*res)[dim].reset();
+    } else {
+      if (auto lhsDim = maps[0].getResultPosition(expr)) {
+        (*res)[dim] &= (*lhs)[*lhsDim];
+      }
+      if (auto rhsDim = maps[1].getResultPosition(expr)) {
+        (*res)[dim] &= (*rhs)[*rhsDim];
+      }
+    }
+    (*res)[dim] |= (*init)[dim];
+  }
+}
+
+void proteus::ForwardPass::visitOp(mlir::linalg::ConvolutionOpInterface &op,
+                                   SparsityEngine &analysis) {
   auto linalgOp = mlir::cast<mlir::linalg::LinalgOp>(op.getOperation());
   auto *input = analysis.getState(op.image());
   auto *filter = analysis.getState(op.filter());
   auto *init = analysis.getState(linalgOp.getDpsInits()[0]);
   auto *res = analysis.getState(op->getResult(0));
+  if (!input || !filter || !init || !res) {
+    return;
+  }
+
+  auto axes = getConvolutionAxes(op);
+  if (mlir::failed(axes)) {
+    return;
+  }
 
   const bool pooling =
       mlir::isa<mlir::linalg::PoolingNchwMaxOp>(op.getOperation()) ||
