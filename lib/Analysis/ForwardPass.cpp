@@ -2,6 +2,7 @@
 
 #include "Analysis/SeedPass.h"
 #include "Analysis/SparsityEngine.h"
+#include "Analysis/Utilities.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/Tensor/IR/Tensor.h"
@@ -50,7 +51,7 @@ void proteus::ForwardPass::visit(mlir::Operation &op,
     auto arrayAttr = llvm::cast<mlir::ArrayAttr>(attr);
     auto lattice = SparsityLattice::fromAttr(arrayAttr);
     if (auto *entry = analysis.getState(op.getResult(0))) {
-      *entry = lattice;
+      *entry = std::move(lattice);
     }
   }
 
@@ -60,13 +61,10 @@ void proteus::ForwardPass::visit(mlir::Operation &op,
       .Case<mlir::linalg::MatmulOp, mlir::linalg::AddOp, mlir::linalg::MatvecOp,
             mlir::linalg::VecmatOp, mlir::linalg::TransposeOp,
             mlir::linalg::BatchMatmulOp, mlir::linalg::FillOp,
-            mlir::linalg::BroadcastOp, mlir::linalg::Conv2DOp,
-            mlir::linalg::Conv2DNchwFchwOp, mlir::linalg::Conv2DNhwcHwcfOp,
-            mlir::linalg::PoolingNchwMaxOp, mlir::linalg::PoolingNchwSumOp,
-            mlir::linalg::DepthwiseConv2DNchwChwOp, mlir::tensor::PadOp,
+            mlir::linalg::BroadcastOp, mlir::tensor::PadOp,
             mlir::tensor::ConcatOp, mlir::tensor::ExpandShapeOp,
             mlir::tensor::ExtractSliceOp, mlir::tensor::CollapseShapeOp,
-            mlir::linalg::GenericOp>(
+            mlir::linalg::GenericOp, mlir::linalg::ConvolutionOpInterface>(
           [&](auto typedOp) -> void { visitOp(typedOp, analysis); })
       .Case<mlir::linalg::AbsOp, mlir::linalg::CeilOp, mlir::linalg::FloorOp,
             mlir::linalg::NegFOp, mlir::linalg::DivOp,
@@ -355,250 +353,68 @@ void proteus::ForwardPass::visitOp(mlir::tensor::ConcatOp &op,
   }
 }
 
-void proteus::ForwardPass::visitOp(mlir::linalg::Conv2DOp &op,
+void proteus::ForwardPass::visitOp(mlir::linalg::ConvolutionOpInterface &op,
                                    SparsityEngine &analysis) {
-  auto *input = analysis.getState(op.getOperand(0));
-  auto *outs = analysis.getState(op.getDpsInits()[0]);
-  auto *res = analysis.getState(op.getResult(0));
-
-  auto filterType =
-      llvm::cast<mlir::RankedTensorType>(op.getOperand(1).getType());
-
-  // Iterate through each rank of the resulting tensor
-  for (std::size_t i = 0; i < res->rank(); i++) {
-    // Walk through each fiber on that dimension
-    for (std::size_t fiber = 0; fiber < (*res)[i].size(); fiber++) {
-      bool allSparse = true;
-      // Check whether there are f_fiber contiguous zeros, if there are the
-      // result of the convolution for the fiber is also sparse
-      for (int64_t fFiber = 0; fFiber < filterType.getDimSize(i) && allSparse;
-           fFiber++) {
-        //  If not falsify the allSparse flag and continue with the rest of the
-        //  fibers in the result
-        if ((*input)[i][fiber + fFiber]) {
-          allSparse = false;
-        }
-      }
-
-      // If the allSparse flag is true by the end of the above iteration,
-      // this is where we make the resulting fiber sparse
-      if (allSparse) {
-        (*res)[i].reset(fiber);
-      }
-    }
-
-    // Accumulator in the op
-    (*res)[i] |= (*outs)[i];
+  auto axes = getConvolutionAxes(op);
+  if (mlir::failed(axes)) {
+    return;
   }
-}
 
-void proteus::ForwardPass::visitOp(mlir::linalg::Conv2DNchwFchwOp &op,
-                                   SparsityEngine &analysis) {
-  auto *input = analysis.getState(op.getOperand(0));
-  auto *filter = analysis.getState(op.getOperand(1));
-  auto *outs = analysis.getState(op.getDpsInits()[0]);
-  auto *res = analysis.getState(op.getResult(0));
+  auto linalgOp = mlir::cast<mlir::linalg::LinalgOp>(op.getOperation());
+  auto *input = analysis.getState(op.image());
+  auto *filter = analysis.getState(op.filter());
+  auto *init = analysis.getState(linalgOp.getDpsInits()[0]);
+  auto *res = analysis.getState(op->getResult(0));
 
-  auto filterType =
-      llvm::cast<mlir::RankedTensorType>(op.getOperand(1).getType());
+  const bool pooling =
+      mlir::isa<mlir::linalg::PoolingNchwMaxOp>(op.getOperation()) ||
+      mlir::isa<mlir::linalg::PoolingNchwSumOp>(op.getOperation());
 
-  llvm::SmallVector<int64_t, 2> strides(op.getStrides().getValues<int64_t>());
-  llvm::SmallVector<int64_t, 2> dilations(
-      op.getDilations().getValues<int64_t>());
+  // Preserve the existing max-pooling convention of a neutral accumulator.
+  auto mergeInit = [&](unsigned dim) {
+    if (!mlir::isa<mlir::linalg::PoolingNchwMaxOp>(op.getOperation())) {
+      (*res)[dim] |= (*init)[dim];
+    }
+  };
 
-  // Accumulator in the op
-  (*res)[1] &= (*filter)[0];
-  (*res)[1] |= (*outs)[1];
-
-  // We follow the same logic as we did we the simple conv2d case with the
-  // spatial dimensions
-  for (uint64_t dim = 0; dim < 2; dim++) {
-    int64_t kernelSize = filterType.getDimSize(dim + 2);
-    int64_t stride = strides[dim];
-    int64_t dilation = dilations[dim];
-
-    for (std::size_t fiber = 0; fiber < (*res)[dim + 2].size(); fiber++) {
-      bool allSparse = true;
-      for (int64_t fFiber = 0; fFiber < kernelSize && allSparse; fFiber++) {
-        // Only this time we need to account for specific stride and dilation
-        if ((*input)[dim + 2][(fiber * stride) + (fFiber * dilation)]) {
-          allSparse = false;
-        }
+  // Projected filter dimensions carry output-channel sparsity. When the
+  // input also projects that dimension, channels convolve independently.
+  // Pooling reads only the image values; its kernel supplies the window size.
+  auto maps = linalgOp.getIndexingMapsArray();
+  for (unsigned dim = 0; dim < res->rank(); ++dim) {
+    auto outputExpr = maps[2].getResult(dim);
+    auto inputDim = maps[0].getResultPosition(outputExpr);
+    auto filterDim = maps[1].getResultPosition(outputExpr);
+    if (!pooling && filterDim) {
+      (*res)[dim] &= (*filter)[*filterDim];
+      if (inputDim) {
+        (*res)[dim] &= (*input)[*inputDim];
       }
-
-      if (allSparse) {
-        (*res)[dim + 2].reset(fiber);
-      }
-
-      // Accumulator in the op
-      (*res)[dim + 2] |= (*outs)[dim + 2];
+      mergeInit(dim);
+    } else if (pooling && inputDim) {
+      (*res)[dim] &= (*input)[*inputDim];
+      mergeInit(dim);
     }
   }
-}
 
-void proteus::ForwardPass::visitOp(mlir::linalg::Conv2DNhwcHwcfOp &op,
-                                   SparsityEngine &analysis) {
-  auto *input = analysis.getState(op.getOperand(0));
-  auto *filter = analysis.getState(op.getOperand(1));
-  auto *outs = analysis.getState(op.getDpsInits()[0]);
-  auto *res = analysis.getState(op.getResult(0));
+  for (const auto &axis : *axes) {
+    const auto &src = (*input)[axis.inputDim];
+    auto &dst = (*res)[axis.outputDim];
 
-  auto filterType =
-      llvm::cast<mlir::RankedTensorType>(op.getOperand(1).getType());
-
-  llvm::SmallVector<int64_t, 2> strides(op.getStrides().getValues<int64_t>());
-  llvm::SmallVector<int64_t, 2> dilations(
-      op.getDilations().getValues<int64_t>());
-
-  (*res)[3] &= (*filter)[3];
-  // Accumulator in the op
-  (*res)[3] |= (*outs)[3];
-
-  // Same idea as above with the Conv2DNchwFchwOp format, just dimensions are
-  // different this time
-  for (uint64_t dim = 0; dim < 2; dim++) {
-    int64_t kernelSize = filterType.getDimSize(dim);
-    int64_t stride = strides[dim];
-    int64_t dilation = dilations[dim];
-
-    for (std::size_t fiber = 0; fiber < (*res)[dim + 1].size(); fiber++) {
+    for (unsigned fiber = 0; fiber < dst.size(); ++fiber) {
       bool allSparse = true;
-      for (int64_t fFiber = 0; fFiber < kernelSize && allSparse; fFiber++) {
-        if ((*input)[dim + 1][(fiber * stride) + (fFiber * dilation)]) {
+      for (int64_t tap = 0; tap < axis.kernelSize && allSparse; ++tap) {
+        int64_t pos = axis.inputIndex(fiber, tap);
+        if (pos < 0 || pos >= src.size() || src[pos]) {
           allSparse = false;
         }
       }
-
       if (allSparse) {
-        (*res)[dim + 1].reset(fiber);
-      }
-
-      // Accumulator in the op
-      (*res)[dim + 1] |= (*outs)[dim + 1];
-    }
-  }
-}
-
-void proteus::ForwardPass::visitOp(mlir::linalg::DepthwiseConv2DNchwChwOp &op,
-                                   SparsityEngine &analysis) {
-  auto *input = analysis.getState(op.getOperand(0));
-  auto *filter = analysis.getState(op.getOperand(1));
-  auto *outs = analysis.getState(op.getDpsInits()[0]);
-  auto *res = analysis.getState(op.getResult(0));
-
-  auto filterType =
-      llvm::cast<mlir::RankedTensorType>(op.getOperand(1).getType());
-
-  llvm::SmallVector<int64_t, 2> strides(op.getStrides().getValues<int64_t>());
-  llvm::SmallVector<int64_t, 2> dilations(
-      op.getDilations().getValues<int64_t>());
-
-  // Channels convolve independently here, so a channel's conv contribution
-  // is zero if either its input slice or its filter slice is entirely zero
-  (*res)[1] &= (*input)[1];
-  (*res)[1] &= (*filter)[0];
-  // Accumulator in the op
-  (*res)[1] |= (*outs)[1];
-
-  for (uint64_t dim = 0; dim < 2; dim++) {
-    int64_t kernelSize = filterType.getDimSize(dim + 1);
-    int64_t stride = strides[dim];
-    int64_t dilation = dilations[dim];
-
-    for (std::size_t fiber = 0; fiber < (*res)[dim + 2].size(); fiber++) {
-      bool allSparse = true;
-      for (int64_t fFiber = 0; fFiber < kernelSize && allSparse; fFiber++) {
-        if ((*input)[dim + 2][(fiber * stride) + (fFiber * dilation)]) {
-          allSparse = false;
-        }
-      }
-
-      if (allSparse) {
-        (*res)[dim + 2].reset(fiber);
-      }
-
-      // Accumulator in the op
-      (*res)[dim + 2] |= (*outs)[dim + 2];
-    }
-  }
-}
-
-void proteus::ForwardPass::visitOp(mlir::linalg::PoolingNchwMaxOp &op,
-                                   SparsityEngine &analysis) {
-  auto *input = analysis.getState(op.getOperand(0));
-  auto *res = analysis.getState(op.getResult(0));
-
-  auto kernelType =
-      llvm::cast<mlir::RankedTensorType>(op.getOperand(1).getType());
-
-  llvm::SmallVector<int64_t, 2> strides(op.getStrides().getValues<int64_t>());
-  llvm::SmallVector<int64_t, 2> dilations(
-      op.getDilations().getValues<int64_t>());
-
-  (*res)[0] &= (*input)[0];
-  (*res)[1] &= (*input)[1];
-
-  // Same logic for pooling as with convolutions in 2D
-  for (uint64_t dim = 0; dim < 2; dim++) {
-    int64_t kernelSize = kernelType.getDimSize(dim);
-    int64_t stride = strides[dim];
-    int64_t dilation = dilations[dim];
-
-    for (std::size_t fiber = 0; fiber < (*res)[dim + 2].size(); fiber++) {
-      bool allSparse = true;
-      for (int64_t fFiber = 0; fFiber < kernelSize && allSparse; fFiber++) {
-        if ((*input)[dim + 2][(fiber * stride) + (fFiber * dilation)]) {
-          allSparse = false;
-        }
-      }
-
-      if (allSparse) {
-        (*res)[dim + 2].reset(fiber);
+        dst.reset(fiber);
       }
     }
-  }
-}
 
-void proteus::ForwardPass::visitOp(mlir::linalg::PoolingNchwSumOp &op,
-                                   SparsityEngine &analysis) {
-  auto *input = analysis.getState(op.getOperand(0));
-  auto *outs = analysis.getState(op.getDpsInits()[0]);
-  auto *res = analysis.getState(op.getResult(0));
-
-  auto kernelType =
-      llvm::cast<mlir::RankedTensorType>(op.getOperand(1).getType());
-
-  llvm::SmallVector<int64_t, 2> strides(op.getStrides().getValues<int64_t>());
-  llvm::SmallVector<int64_t, 2> dilations(
-      op.getDilations().getValues<int64_t>());
-
-  // Again, same logic for pooling as with convolutions in 2D
-  (*res)[0] &= (*input)[0];
-  (*res)[0] |= (*outs)[0];
-  (*res)[1] &= (*input)[1];
-  (*res)[1] |= (*outs)[1];
-
-  // Again, same logic for pooling as with convolutions in 2D
-  for (uint64_t dim = 0; dim < 2; dim++) {
-    int64_t kernelSize = kernelType.getDimSize(dim);
-    int64_t stride = strides[dim];
-    int64_t dilation = dilations[dim];
-
-    for (std::size_t fiber = 0; fiber < (*res)[dim + 2].size(); fiber++) {
-      bool allSparse = true;
-      for (int64_t fFiber = 0; fFiber < kernelSize && allSparse; fFiber++) {
-        if ((*input)[dim + 2][(fiber * stride) + (fFiber * dilation)]) {
-          allSparse = false;
-        }
-      }
-
-      if (allSparse) {
-        (*res)[dim + 2].reset(fiber);
-      }
-
-      // Accumulator in the op
-      (*res)[dim + 2] |= (*outs)[dim + 2];
-    }
+    mergeInit(axis.outputDim);
   }
 }
 

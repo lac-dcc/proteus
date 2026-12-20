@@ -123,62 +123,15 @@ private:
   static void visitOp(mlir::tensor::ConcatOp &op, SparsityEngine &analysis);
 
   /**
-   * @brief Infers forward sparsity for a linalg.conv_2d operation.
+   * @brief Infers forward sparsity for an operation that implements the
+   * `ConvolutionOpInterface`.
    *
    * @param op The op to analyse.
    * @param analysis The SPA analysis object.
    * @return success() if inference succeeded, failure() otherwise.
    */
-  static void visitOp(mlir::linalg::Conv2DOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers forward sparsity for a linalg.conv_2d_nchw_fchw operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return success() if inference succeeded, failure() otherwise.
-   */
-  static void visitOp(mlir::linalg::Conv2DNchwFchwOp &op,
-                      SparsityEngine &analysis);
-
-  /**
-   * @brief Infers forward sparsity for a linalg.conv_2d_nhwc_hwcf operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return success() if inference succeeded, failure() otherwise.
-   */
-  static void visitOp(mlir::linalg::Conv2DNhwcHwcfOp &op,
-                      SparsityEngine &analysis);
-
-  /**
-   * @brief Infers forward sparsity for linalg.depthwise_conv_2d_nchw_chw
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return success() if inference succeeded, failure() otherwise.
-   */
-  static void visitOp(mlir::linalg::DepthwiseConv2DNchwChwOp &op,
-                      SparsityEngine &analysis);
-
-  /**
-   * @brief Infers forward sparsity for linalg.pooling_nchw_max
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return success() if inference succeeded, failure() otherwise.
-   */
-  static void visitOp(mlir::linalg::PoolingNchwMaxOp &op,
-                      SparsityEngine &analysis);
-
-  /**
-   * @brief Infers forward sparsity for linalg.pooling_nchw_sum
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return success() if inference succeeded, failure() otherwise.
-   */
-  static void visitOp(mlir::linalg::PoolingNchwSumOp &op,
+  static void extracted();
+  static void visitOp(mlir::linalg::ConvolutionOpInterface &op,
                       SparsityEngine &analysis);
 
   /**

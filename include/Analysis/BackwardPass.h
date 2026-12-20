@@ -142,71 +142,10 @@ private:
   static std::optional<proteus::SparsityLattice>
   visitOp(mlir::tensor::ConcatOp &op, SparsityEngine &analysis);
 
-  /**
-   * @brief Infers backward sparsity for a linalg.conv_2d operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
+  /// Infers backward sparsity for an operation that implements
+  /// `ConvolutionOpInterface`.
   static std::optional<proteus::SparsityLattice>
-  visitOp(mlir::linalg::Conv2DOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers backward sparsity for a linalg.conv_2d_nchw_fchw operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<proteus::SparsityLattice>
-  visitOp(mlir::linalg::Conv2DNchwFchwOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers backward sparsity for a linalg.conv_2d_nhwc_hwcf operation.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<proteus::SparsityLattice>
-  visitOp(mlir::linalg::Conv2DNhwcHwcfOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers backward sparsity for linalg.depthwise_conv_2d_nchw_chw.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<proteus::SparsityLattice>
-  visitOp(mlir::linalg::DepthwiseConv2DNchwChwOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers backward sparsity for linalg.pooling_nchw_max.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<proteus::SparsityLattice>
-  visitOp(mlir::linalg::PoolingNchwMaxOp &op, SparsityEngine &analysis);
-
-  /**
-   * @brief Infers backward sparsity for linalg.pooling_nchw_sum.
-   *
-   * @param op The op to analyse.
-   * @param analysis The SPA analysis object.
-   * @return The candidate lattice for `value`, or std::nullopt if `value` is
-   * not the lhs or rhs operand.
-   */
-  static std::optional<proteus::SparsityLattice>
-  visitOp(mlir::linalg::PoolingNchwSumOp &op, SparsityEngine &analysis);
+  visitOp(mlir::linalg::ConvolutionOpInterface &op, SparsityEngine &analysis);
 
   /**
    * @brief Infers backward sparsity for a tensor.expand_shape operation.
