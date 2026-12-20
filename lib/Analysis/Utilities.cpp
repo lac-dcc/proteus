@@ -4,6 +4,57 @@
 #include "mlir/IR/Operation.h"
 #include "llvm/Support/raw_ostream.h"
 
+mlir::FailureOr<llvm::SmallVector<proteus::ConvolutionAxis>>
+proteus::getConvolutionAxes(mlir::linalg::ConvolutionOpInterface op) {
+  using namespace mlir;
+  using namespace mlir::linalg;
+
+  // ConvolutionOpInterface describes indexing, not scalar sparsity semantics.
+  if (!isa<Conv2DOp, Conv2DNchwFchwOp, Conv2DNhwcHwcfOp,
+           DepthwiseConv2DNchwChwOp, PoolingNchwMaxOp, PoolingNchwSumOp>(
+          op.getOperation()))
+    return failure();
+
+  auto inputType = dyn_cast<RankedTensorType>(op.image().getType());
+  auto filterType = dyn_cast<RankedTensorType>(op.filter().getType());
+  if (!inputType || !inputType.hasStaticShape() || !filterType ||
+      !filterType.hasStaticShape() || op->getNumResults() != 1)
+    return failure();
+
+  auto linalgOp = cast<LinalgOp>(op.getOperation());
+  auto dims = inferConvolutionDims(linalgOp);
+  if (failed(dims))
+    return failure();
+
+  auto maps = linalgOp.getIndexingMapsArray();
+  llvm::SmallVector<ConvolutionAxis> axes;
+  for (unsigned i = 0; i < dims->outputImage.size(); ++i) {
+    unsigned outputLoop = dims->outputImage[i];
+    unsigned filterLoop = dims->filterLoop[i];
+    auto outputDim = maps[2].getResultPosition(
+        getAffineDimExpr(outputLoop, op->getContext()));
+    auto filterDim = maps[1].getResultPosition(
+        getAffineDimExpr(filterLoop, op->getContext()));
+    if (!outputDim || !filterDim)
+      return failure();
+
+    // Spatial input indexing uses an affine expression of both loops.
+    auto inputExprs = maps[0].getResults();
+    auto input = llvm::find_if(inputExprs, [&](AffineExpr expr) {
+      return expr.isFunctionOfDim(outputLoop) &&
+             expr.isFunctionOfDim(filterLoop);
+    });
+    if (input == inputExprs.end())
+      return failure();
+
+    axes.push_back({static_cast<unsigned>(input - inputExprs.begin()),
+                    *outputDim, filterType.getDimSize(*filterDim),
+                    dims->strides[i], dims->dilations[i]});
+  }
+
+  return axes;
+}
+
 void proteus::printState(
     const llvm::DenseMap<mlir::Value, SparsityLattice> &state) {
   std::string buf;

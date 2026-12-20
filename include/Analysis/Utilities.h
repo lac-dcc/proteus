@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Analysis/SparsityLattice.h"
+#include "mlir/Dialect/Linalg/IR/Linalg.h"
 #include "mlir/ExecutionEngine/CRunnerUtils.h"
 #include "mlir/IR/Value.h"
 #include "llvm/ADT/DenseMap.h"
@@ -8,6 +9,24 @@
 using ZeroMap = llvm::DenseMap<mlir::Value, std::pair<uint64_t, uint64_t>>;
 
 namespace proteus {
+/// Tensor dimensions and indexing parameters of one spatial convolution axis.
+struct ConvolutionAxis {
+  unsigned inputDim;
+  unsigned outputDim;
+  int64_t kernelSize;
+  int64_t stride;
+  int64_t dilation;
+
+  int64_t inputIndex(int64_t outputIndex, int64_t tap) const {
+    return outputIndex * stride + tap * dilation;
+  }
+};
+
+/// Returns the spatial axes for convolution and pooling operations supported
+/// by SPA, or failure if the operation or its shape is unsupported.
+mlir::FailureOr<llvm::SmallVector<ConvolutionAxis>>
+getConvolutionAxes(mlir::linalg::ConvolutionOpInterface op);
+
 void printState(const llvm::DenseMap<mlir::Value, SparsityLattice> &state);
 
 /**
